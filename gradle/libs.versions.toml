@@ -11,6 +11,7 @@ composeBom = "2024.11.00"
 camera = "1.4.1"
 tensorflowLite = "2.14.0"
 tensorflowLiteSupport = "0.4.4"
+tensorflowLiteTaskVision = "0.4.4"
 materialIconsExtended = "1.7.5"
 lifecycleCompose = "2.8.7"
 
@@ -34,8 +35,10 @@ androidx-camera-core = { group = "androidx.camera", name = "camera-core", versio
 androidx-camera-camera2 = { group = "androidx.camera", name = "camera-camera2", version.ref = "camera" }
 androidx-camera-lifecycle = { group = "androidx.camera", name = "camera-lifecycle", version.ref = "camera" }
 androidx-camera-view = { group = "androidx.camera", name = "camera-view", version.ref = "camera" }
-tensorflow-lite = { group = "org.tensorflow", name = "tensorflow-lite", version.ref = "tensorflowLite" }
-tensorflow-lite-support = { group = "org.tensorflow", name = "tensorflow-lite-support", version.ref = "tensorflowLiteSupport" }
+# Renamed to avoid Gradle DSL shadowing issues
+tflite-core = { group = "org.tensorflow", name = "tensorflow-lite", version.ref = "tensorflowLite" }
+tflite-support = { group = "org.tensorflow", name = "tensorflow-lite-support", version.ref = "tensorflowLiteSupport" }
+tflite-task-vision = { group = "org.tensorflow", name = "tensorflow-lite-task-vision", version.ref = "tensorflowLiteTaskVision" }
 androidx-compose-material-icons-extended = { group = "androidx.compose.material", name = "material-icons-extended", version.ref = "materialIconsExtended" }
 
 [plugins]

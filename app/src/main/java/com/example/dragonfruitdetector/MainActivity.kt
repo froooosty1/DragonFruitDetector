@@ -15,20 +15,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
-import org.tensorflow.lite.Interpreter
-import java.io.FileInputStream
-import java.nio.MappedByteBuffer
-import java.nio.channels.FileChannel
 import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
 
     private val cameraExecutor = Executors.newSingleThreadExecutor()
-    private var tfliteInterpreter: Interpreter? = null
     
-    // UI States to update the screen
-    private var ripenessStatus by mutableStateOf("SCANNING")
-    private var confidenceScore by mutableStateOf(0f)
+    // UI States: Now a list of detections
+    private var detections by mutableStateOf<List<DragonFruitDetection>>(emptyList())
     private var surfaceProvider by mutableStateOf<Preview.SurfaceProvider?>(null)
 
     private val requestPermissionLauncher = registerForActivityResult(
@@ -36,24 +30,15 @@ class MainActivity : ComponentActivity() {
     ) { isGranted: Boolean ->
         if (isGranted) {
             surfaceProvider?.let { startCamera(it) }
-        } else {
-            Log.e("DragonFruit", "Permission Denied")
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        try {
-            tfliteInterpreter = Interpreter(loadModelFile())
-        } catch (e: Exception) {
-            Log.e("DragonFruit", "Error loading model", e)
-        }
-
         setContent {
             RipenessScreen(
-                status = ripenessStatus,
-                confidence = confidenceScore,
+                detections = detections,
                 onSurfaceProviderReady = { provider ->
                     surfaceProvider = provider
                     if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
@@ -62,23 +47,9 @@ class MainActivity : ComponentActivity() {
                     } else {
                         requestPermissionLauncher.launch(Manifest.permission.CAMERA)
                     }
-                },
-                onMockTest = {
-                    // Simulate a successful detection
-                    ripenessStatus = "RIPE"
-                    confidenceScore = 0.94f
                 }
             )
         }
-    }
-
-    private fun loadModelFile(): MappedByteBuffer {
-        val fileDescriptor = assets.openFd("model.tflite")
-        val inputStream = FileInputStream(fileDescriptor.fileDescriptor)
-        val fileChannel = inputStream.channel
-        val startOffset = fileDescriptor.startOffset
-        val declaredLength = fileDescriptor.declaredLength
-        return fileChannel.map(FileChannel.MapMode.READ_ONLY, startOffset, declaredLength)
     }
 
     private fun startCamera(sp: Preview.SurfaceProvider) {
@@ -95,12 +66,9 @@ class MainActivity : ComponentActivity() {
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .build()
                 .also { analysis ->
-                    tfliteInterpreter?.let { interpreter ->
-                        analysis.setAnalyzer(cameraExecutor, DragonFruitRipenessAnalyzer(interpreter) { label, confidence ->
-                            ripenessStatus = label.uppercase()
-                            confidenceScore = confidence
-                        })
-                    }
+                    analysis.setAnalyzer(cameraExecutor, DragonFruitRipenessAnalyzer(this) { results ->
+                        detections = results
+                    })
                 }
 
             val cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
@@ -120,6 +88,5 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         super.onDestroy()
         cameraExecutor.shutdown()
-        tfliteInterpreter?.close()
     }
 }

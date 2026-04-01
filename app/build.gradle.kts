@@ -66,6 +66,7 @@ dependencies {
 
     // TensorFlow Lite
     implementation(libs.androidx.compose.material.icons.extended)
-    implementation(libs.tensorflow.lite)
-    implementation(libs.tensorflow.lite.support)
+    implementation(libs.tflite.core)
+    implementation(libs.tflite.support)
+    implementation(libs.tflite.task.vision)
 }

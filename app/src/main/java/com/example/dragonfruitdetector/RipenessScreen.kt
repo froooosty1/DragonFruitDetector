@@ -2,6 +2,7 @@ package com.example.dragonfruitdetector
 
 import androidx.camera.core.Preview
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -11,9 +12,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -26,125 +29,91 @@ val DarkGreen = Color(0xFF0C7836)
 
 @Composable
 fun RipenessScreen(
-    status: String,
-    confidence: Float,
-    onSurfaceProviderReady: (Preview.SurfaceProvider) -> Unit,
-    onMockTest: () -> Unit = {} // Added for testing
+    detections: List<DragonFruitDetection>,
+    onSurfaceProviderReady: (Preview.SurfaceProvider) -> Unit
 ) {
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(LightGreenBg)
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(modifier = Modifier.height(48.dp))
-
-        // Camera Preview Circle
-        Box(
-            modifier = Modifier
-                .size(180.dp)
-                .background(MediumGreen, shape = CircleShape)
-                .clip(CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            AndroidView(
-                factory = { context ->
-                    PreviewView(context).apply {
-                        this.scaleType = PreviewView.ScaleType.FILL_CENTER
-                        onSurfaceProviderReady(this.surfaceProvider)
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Surface(
-            color = DarkGreen,
-            shape = RoundedCornerShape(50),
-            modifier = Modifier.width(220.dp).height(56.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(
-                    text = "Live Scanning...",
-                    fontSize = 18.sp,
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(30.dp))
-
-        // Results Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(24.dp)
-            ) {
-                Text("Ripeness Status:", fontSize = 14.sp, color = Color.Gray)
-                Text(
-                    text = status,
-                    fontSize = 36.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = DarkGreen
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                Text("Confidence Level:", fontSize = 14.sp, color = Color.Gray)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    LinearProgressIndicator(
-                        progress = { confidence },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(12.dp),
-                        color = DarkGreen,
-                        trackColor = LightGreenBg.copy(alpha = 0.5f),
-                        strokeCap = StrokeCap.Round
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = "${(confidence * 100).toInt()}%",
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = DarkGreen
-                    )
+        // 1. Live Camera Preview (Full Screen or Large Area)
+        AndroidView(
+            factory = { context ->
+                PreviewView(context).apply {
+                    this.scaleType = PreviewView.ScaleType.FILL_CENTER
+                    onSurfaceProviderReady(this.surfaceProvider)
                 }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
 
-                Spacer(modifier = Modifier.height(16.dp))
+        // 2. Bounding Boxes Overlay
+        DetectionOverlay(detections = detections)
 
-                Text("Harvest Alert:", fontSize = 14.sp, color = Color.Gray)
+        // 3. UI Controls Overlay
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Spacer(modifier = Modifier.height(48.dp))
+            
+            Surface(
+                color = DarkGreen.copy(alpha = 0.8f),
+                shape = RoundedCornerShape(50),
+                modifier = Modifier.padding(8.dp)
+            ) {
                 Text(
-                    text = if (status == "RIPE") "Ready to pick" else "Waiting for ripeness...",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (status == "RIPE") DarkGreen else Color.Gray
+                    text = if (detections.isEmpty()) "Scanning..." else "${detections.size} Fruits Detected",
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
                 )
             }
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            // Summary Card
+            if (detections.isNotEmpty()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.9f))
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        detections.forEach { detection ->
+                            Text(
+                                text = "${detection.label}: ${(detection.score * 100).toInt()}%",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (detection.label.contains("RIPE", true)) DarkGreen else Color.Red
+                            )
+                        }
+                    }
+                }
+            }
         }
+    }
+}
 
-        Spacer(modifier = Modifier.weight(1f))
-
-        // MOCK TEST BUTTON (Only for your testing!)
-        OutlinedButton(
-            onClick = onMockTest,
-            modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = DarkGreen),
-            border = ButtonDefaults.outlinedButtonBorder.copy(brush = androidx.compose.ui.graphics.SolidColor(DarkGreen))
-        ) {
-            Text("Simulate Ripe Detection (Mock)")
+@Composable
+fun DetectionOverlay(detections: List<DragonFruitDetection>) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        detections.forEach { detection ->
+            val rect = detection.boundingBox
+            
+            // Draw the box
+            drawRect(
+                color = if (detection.label.contains("RIPE", true)) Color.Green else Color.Red,
+                topLeft = Offset(rect.left * size.width, rect.top * size.height),
+                size = Size(
+                    (rect.right - rect.left) * size.width,
+                    (rect.bottom - rect.top) * size.height
+                ),
+                style = Stroke(width = 4.dp.toPx())
+            )
         }
     }
 }
