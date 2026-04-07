@@ -1,0 +1,4 @@
+        Ripe
+        Unripe
+        Other Fruit
+        Background

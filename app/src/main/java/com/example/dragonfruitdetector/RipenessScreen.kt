@@ -23,9 +23,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 
 // Color palette
-val LightGreenBg = Color(0xFFC7F4AD)
-val MediumGreen = Color(0xFF67B569)
-val DarkGreen = Color(0xFF0C7836)
+val LightGreenBg = Color(0xFFDBF3FA)
+val MediumGreen = Color(0xFFB7E9F6)
+val DarkGreen = Color(0xFFD9D5F6)
 
 @Composable
 fun RipenessScreen(
