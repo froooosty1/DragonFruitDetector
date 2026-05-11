@@ -22,9 +22,23 @@ class DragonFruitRipenessAnalyzer(
     private val onResults: (List<DragonFruitDetection>) -> Unit
 ) : ImageAnalysis.Analyzer {
 
-    private val inputImageSize = 640 
+    private var inputImageSize = 224 
     private val pixelSize = 3
-    private val confidenceThreshold = 0.25f // Set back to 80%
+    private val confidenceThreshold = 0.50f
+
+    init {
+        try {
+            val inputShape = interpreter.getInputTensor(0).shape()
+            // YOLOv8 usually [1, 3, 640, 640] or [1, 640, 640, 3]
+            // Classification usually [1, 224, 224, 3]
+            if (inputShape.size >= 3) {
+                inputImageSize = if (inputShape[1] > 3) inputShape[1] else inputShape[2]
+                Log.d("DragonFruit", "Detected model input size: $inputImageSize")
+            }
+        } catch (e: Exception) {
+            Log.e("DragonFruit", "Error detecting input size: ${e.message}")
+        }
+    }
 
     @androidx.camera.core.ExperimentalGetImage
     override fun analyze(imageProxy: ImageProxy) {
@@ -35,63 +49,81 @@ class DragonFruitRipenessAnalyzer(
                 val resizedBitmap = bitmap.scale(inputImageSize, inputImageSize, true)
                 val inputBuffer = convertBitmapToByteBuffer(resizedBitmap)
 
-                // YOLOv8 Output Shape: [1, 8, 8400]
-                val outputBuffer = Array(1) { Array(8) { FloatArray(8400) } }
-                interpreter.run(inputBuffer, outputBuffer)
-
-                val detections = mutableListOf<DragonFruitDetection>()
-                var highestFoundScore = 0f
+                val outputTensor = interpreter.getOutputTensor(0)
+                val shape = outputTensor.shape()
                 
-                for (i in 0 until 8400) {
-                    var maxScore = 0f
-                    var classIndex = -1
+                val detections = mutableListOf<DragonFruitDetection>()
+
+                // CASE 1: YOLOv8 Detection [1, 8, 8400] or similar
+                if (shape.size == 3) {
+                    val rows = shape[1]
+                    val cols = shape[2]
+                    val outputBuffer = Array(1) { Array(rows) { FloatArray(cols) } }
+                    interpreter.run(inputBuffer, outputBuffer)
+
+                    for (i in 0 until cols) {
+                        var maxScore = 0f
+                        var classIndex = -1
+                        
+                        // Assuming first 4 are box, rest are classes
+                        for (c in 4 until rows) {
+                            val score = outputBuffer[0][c][i]
+                            if (score > maxScore) {
+                                maxScore = score
+                                classIndex = c - 4
+                            }
+                        }
+
+                        if (maxScore > confidenceThreshold && classIndex != -1) {
+                            val rawLabel = labels.getOrElse(classIndex) { "Fruit" }.uppercase()
+                            
+                            // Skip background
+                            if (!rawLabel.contains("BACKGROUND")) {
+                                val cx = outputBuffer[0][0][i]
+                                val cy = outputBuffer[0][1][i]
+                                val w = outputBuffer[0][2][i]
+                                val h = outputBuffer[0][3][i]
+
+                                detections.add(DragonFruitDetection(
+                                    label = if (rawLabel.contains("OTHER")) "NOT A DRAGON FRUIT" else rawLabel,
+                                    score = maxScore,
+                                    boundingBox = RectF(
+                                        (cx - w / 2f) / inputImageSize,
+                                        (cy - h / 2f) / inputImageSize,
+                                        (cx + w / 2f) / inputImageSize,
+                                        (cy + h / 2f) / inputImageSize
+                                    )
+                                ))
+                            }
+                        }
+                    }
+                } 
+                // CASE 2: Image Classification [1, 4]
+                else if (shape.size == 2 && shape[1] >= 2) {
+                    val numClasses = shape[1]
+                    val outputBuffer = Array(1) { FloatArray(numClasses) }
+                    interpreter.run(inputBuffer, outputBuffer)
                     
-                    // Check Ripe (4), Unripe (5), Other (6). Background (7) is ignored.
-                    for (c in 4 until 7) { 
-                        if (outputBuffer[0][c][i] > maxScore) {
-                            maxScore = outputBuffer[0][c][i]
-                            classIndex = c - 4
+                    val scores = outputBuffer[0]
+                    val maxIndex = scores.indices.maxByOrNull { scores[it] } ?: -1
+                    
+                    if (maxIndex != -1 && scores[maxIndex] > confidenceThreshold) {
+                        val rawLabel = labels.getOrElse(maxIndex) { "Unknown" }.uppercase()
+                        
+                        if (!rawLabel.contains("BACKGROUND")) {
+                            detections.add(DragonFruitDetection(
+                                label = if (rawLabel.contains("OTHER")) "NOT A DRAGON FRUIT" else rawLabel,
+                                score = scores[maxIndex],
+                                boundingBox = RectF(0.1f, 0.1f, 0.9f, 0.9f)
+                            ))
                         }
-                    }
-
-                    if (maxScore > highestFoundScore) highestFoundScore = maxScore
-
-                    if (maxScore > confidenceThreshold) {
-                        val cx = outputBuffer[0][0][i]
-                        val cy = outputBuffer[0][1][i]
-                        val w = outputBuffer[0][2][i]
-                        val h = outputBuffer[0][3][i]
-
-                        val left = (cx - w / 2f) / inputImageSize
-                        val top = (cy - h / 2f) / inputImageSize
-                        val right = (cx + w / 2f) / inputImageSize
-                        val bottom = (cy + h / 2f) / inputImageSize
-
-                        val label = when(classIndex) {
-                            0 -> "RIPE"
-                            1 -> "UNRIPE"
-                            2 -> "NOT A DRAGON FRUIT"
-                            else -> "UNKNOWN"
-                        }
-
-                        detections.add(DragonFruitDetection(
-                            label = label,
-                            score = maxScore,
-                            boundingBox = RectF(left, top, right, bottom)
-                        ))
                     }
                 }
 
-                // Log the highest score found in this frame to help debugging
-                if (detections.isEmpty()) {
-                    Log.d("DragonFruit", "No detections > 80%. Highest score seen: ${"%.2f".format(highestFoundScore)}")
-                }
-
-                val results = detections.sortedByDescending { it.score }.take(5)
-                onResults(results)
+                onResults(detections.sortedByDescending { it.score }.take(5))
 
             } catch (e: Exception) {
-                Log.e("DragonFruit", "YOLO Parsing error", e)
+                Log.e("DragonFruit", "Analyzer error: ${e.message}")
             }
         }
         imageProxy.close()

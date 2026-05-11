@@ -23,9 +23,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 
 // Color palette
-val LightGreenBg = Color(0xFFDBF3FA)
-val MediumGreen = Color(0xFFB7E9F6)
-val DarkGreen = Color(0xFFD9D5F6)
+val LightGreenBg = Color(0xFFC7F4AD)
+val MediumGreen = Color(0xFF67B569)
+val DarkGreen = Color(0xFF0C7836)
 
 @Composable
 fun RipenessScreen(
@@ -37,7 +37,7 @@ fun RipenessScreen(
             .fillMaxSize()
             .background(LightGreenBg)
     ) {
-        // 1. Live Camera Preview (Full Screen or Large Area)
+        // 1. Live Camera Preview
         AndroidView(
             factory = { context ->
                 PreviewView(context).apply {
@@ -84,11 +84,18 @@ fun RipenessScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         detections.forEach { detection ->
+                            val isDragonFruit = !detection.label.contains("NOT", true)
+                            val displayText = if (isDragonFruit) {
+                                "${detection.label}: ${(detection.score * 100).toInt()}%"
+                            } else {
+                                detection.label
+                            }
+                            
                             Text(
-                                text = "${detection.label}: ${(detection.score * 100).toInt()}%",
+                                text = displayText,
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (detection.label.contains("RIPE", true)) DarkGreen else Color.Red
+                                color = if (detection.label.contains("RIPE", true) && isDragonFruit) DarkGreen else Color.Red
                             )
                         }
                     }
