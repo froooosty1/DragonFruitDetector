@@ -5,9 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
-import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -56,9 +54,11 @@ class MainActivity : ComponentActivity() {
     private val cameraExecutor = Executors.newSingleThreadExecutor()
     private var tfliteInterpreter: Interpreter? = null
     private var labels = listOf<String>()
-    private lateinit var database: AppDatabase
-    
+    private var database: AppDatabase? = null
+
     private var detections by mutableStateOf<List<DragonFruitDetection>>(emptyList())
+    private var imageWidth by mutableIntStateOf(480)
+    private var imageHeight by mutableIntStateOf(640)
     private var surfaceProvider by mutableStateOf<Preview.SurfaceProvider?>(null)
 
     @OptIn(ExperimentalMaterial3Api::class)
@@ -66,10 +66,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         // Initialize Database
-        database = Room.databaseBuilder(
-            applicationContext,
-            AppDatabase::class.java, "dragon-fruit-db"
-        ).build()
+        try {
+            database = Room.databaseBuilder(
+                applicationContext,
+                AppDatabase::class.java, "dragon-fruit-db"
+            ).build()
+        } catch (e: Exception) {
+            Log.e("DragonFruit", "Database init error", e)
+        }
 
         try {
             tfliteInterpreter = Interpreter(loadModelFile())
@@ -129,12 +133,12 @@ class MainActivity : ComponentActivity() {
                 Scaffold(
                     topBar = {
                         CenterAlignedTopAppBar(
-                            title = { 
+                            title = {
                                 Text(
-                                    "DragonFruit AI", 
+                                    "DragonFruit AI",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 20.sp
-                                ) 
+                                )
                             },
                             navigationIcon = {
                                 IconButton(onClick = { scope.launch { drawerState.open() } }) {
@@ -149,18 +153,19 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                 ) { padding ->
-                    Box(modifier = Modifier
-                        .padding(padding)
-                        .fillMaxSize()
-                        .background(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(LightGreenBg, Color.White)
+                    Box(
+                        modifier = Modifier
+                            .padding(padding)
+                            .fillMaxSize()
+                            .background(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(LightGreenBg, Color.White)
+                                )
                             )
-                        )
                     ) {
                         when (currentScreen) {
                             AppScreen.DASHBOARD -> DashboardScreen(
-                                onStartScan = { 
+                                onStartScan = {
                                     if (hasCameraPermission) {
                                         currentScreen = AppScreen.SCANNER
                                     } else {
@@ -174,6 +179,8 @@ class MainActivity : ComponentActivity() {
                                 if (hasCameraPermission) {
                                     RipenessScreen(
                                         detections = detections,
+                                        imageWidth = imageWidth,
+                                        imageHeight = imageHeight,
                                         onSurfaceProviderReady = { provider ->
                                             surfaceProvider = provider
                                             startCamera(provider)
@@ -183,15 +190,19 @@ class MainActivity : ComponentActivity() {
                                     currentScreen = AppScreen.DASHBOARD
                                 }
                             }
-                            AppScreen.RECORDS -> RecordsScreen(
-                                database = database,
-                                onBack = { currentScreen = AppScreen.DASHBOARD },
-                                onDeleteAll = {
-                                    scope.launch(Dispatchers.IO) {
-                                        database.fruitDao().deleteAll()
-                                    }
+                            AppScreen.RECORDS -> {
+                                database?.let { db ->
+                                    RecordsScreen(
+                                        database = db,
+                                        onBack = { currentScreen = AppScreen.DASHBOARD },
+                                        onDeleteAll = {
+                                            scope.launch(Dispatchers.IO) {
+                                                db.fruitDao().deleteAll()
+                                            }
+                                        }
+                                    )
                                 }
-                            )
+                            }
                             AppScreen.GUIDE -> GuideScreen(onBack = { currentScreen = AppScreen.DASHBOARD })
                             AppScreen.FAQ -> FaqScreen(onBack = { currentScreen = AppScreen.DASHBOARD })
                             AppScreen.SETTINGS -> SettingsScreen(onBack = { currentScreen = AppScreen.DASHBOARD })
@@ -225,7 +236,7 @@ class MainActivity : ComponentActivity() {
             }
             reader.close()
         } catch (e: Exception) {
-            return listOf("Ripe", "Unripe", "Other Fruit", "Background")
+            return listOf("Ripe", "UnRipe")
         }
         return labelsList
     }
@@ -237,21 +248,27 @@ class MainActivity : ComponentActivity() {
             val preview = Preview.Builder().build().also { it.setSurfaceProvider(sp) }
             val imageAnalyzer = ImageAnalysis.Builder()
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setTargetRotation(windowManager.defaultDisplay.rotation)
                 .build()
                 .also { analysis ->
                     tfliteInterpreter?.let { interpreter ->
-                        analysis.setAnalyzer(cameraExecutor, DragonFruitRipenessAnalyzer(interpreter, labels) { results ->
+                        val analyzer = DragonFruitRipenessAnalyzer(interpreter, labels) { results ->
                             detections = results
-                            // Auto-save logic
                             saveDetectionsToHistory(results)
-                        })
+                        }.apply {
+                            onFrameAnalyzed = { _, w, h ->
+                                imageWidth = w
+                                imageHeight = h
+                            }
+                        }
+                        analysis.setAnalyzer(cameraExecutor, analyzer)
                     }
                 }
             val cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
             try {
                 cameraProvider.unbindAll()
                 cameraProvider.bindToLifecycle(this, cameraSelector, preview, imageAnalyzer)
-            } catch(exc: Exception) {
+            } catch (exc: Exception) {
                 Log.e("DragonFruit", "Binding failed", exc)
             }
         }, ContextCompat.getMainExecutor(this))
@@ -260,18 +277,20 @@ class MainActivity : ComponentActivity() {
     private var lastSavedTime = 0L
     private fun saveDetectionsToHistory(results: List<DragonFruitDetection>) {
         val currentTime = System.currentTimeMillis()
-        if (currentTime - lastSavedTime < 5000) return // Throttle saves to every 5 seconds
+        if (currentTime - lastSavedTime < 5000) return
 
-        results.firstOrNull { it.score > 0.85f }?.let { best ->
+        results.firstOrNull { it.score > 0.80f }?.let { best ->
             if (best.label != "Scanning" && !best.label.contains("BACKGROUND")) {
                 lastSavedTime = currentTime
-                CoroutineScope(Dispatchers.IO).launch {
-                    database.fruitDao().insert(
-                        ScannedFruit(
-                            label = best.label,
-                            confidence = (best.score * 100).toInt()
+                database?.let { db ->
+                    CoroutineScope(Dispatchers.IO).launch {
+                        db.fruitDao().insert(
+                            ScannedFruit(
+                                label = best.label,
+                                confidence = (best.score * 100).toInt()
+                            )
                         )
-                    )
+                    }
                 }
             }
         }
